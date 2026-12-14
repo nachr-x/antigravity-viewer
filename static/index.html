@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antigravity Viewer</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-title">Antigravity Viewer</span>
+        </div>
+        <div class="session-switcher">
+          <select id="session-select" class="session-select" data-i18n-title="sessionSelectTitle" title="切换本地会话"></select>
+          <button id="session-refresh-btn" class="icon-btn" data-i18n-title="sessionRefreshTitle" title="刷新会话列表">↻</button>
+        </div>
+        <span id="file-badge" class="pill pill-muted">Loading...</span>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-view="replay" data-i18n="tabReplay" role="tab">对话回放</button>
+        <button class="tab-btn" data-view="telemetry" data-i18n="tabTelemetry" role="tab">Token 遥测</button>
+        <button class="tab-btn" data-view="execution" data-i18n="tabExecution" role="tab">执行分析</button>
+        <button class="tab-btn" data-view="codebase" data-i18n="tabCodebase" role="tab">代码演化</button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="search-wrap">
+          <input
+            id="global-search-input"
+            type="search"
+            data-i18n-placeholder="searchPlaceholder"
+            placeholder="全局搜索内容、命令、路径... (/)"
+            autocomplete="off"
+          />
+          <kbd class="kbd-hint">/</kbd>
+          <div id="search-dropdown" class="search-dropdown hidden"></div>
+        </div>
+        <button id="lang-toggle" class="icon-btn" data-i18n-title="langToggleTitle" title="切换中文 / English">EN</button>
+        <button id="theme-toggle" class="icon-btn" data-i18n-title="themeToggleTitle" title="切换亮/暗主题">◐</button>
+      </div>
+    </header>
+
+    <main id="main-container" class="main-container">
+      <section id="view-replay" class="view-pane active"></section>
+      <section id="view-telemetry" class="view-pane"></section>
+      <section id="view-execution" class="view-pane"></section>
+      <section id="view-codebase" class="view-pane"></section>
+    </main>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-backdrop"></div>
+    <div class="lightbox-dialog">
+      <div class="lightbox-toolbar">
+        <span id="lightbox-caption" class="lightbox-caption"></span>
+        <div class="lightbox-actions">
+          <button id="lightbox-prev" class="btn btn-sm" data-i18n="lightboxPrev">← 上一张</button>
+          <button id="lightbox-next" class="btn btn-sm" data-i18n="lightboxNext">下一张 →</button>
+          <button id="lightbox-close" class="btn btn-sm" data-i18n="lightboxClose">关闭 (Esc)</button>
+        </div>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" alt="Transcript Attachment" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Floating Tooltip -->
+  <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

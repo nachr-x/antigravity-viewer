@@ -1,0 +1,33 @@
+{
+  "name": "antigravity-viewer",
+  "version": "0.1.0",
+  "description": "Zero-dependency local web viewer for Antigravity CLI conversation transcripts (replay, diff, token telemetry, execution heatmap, codebase evolution).",
+  "type": "module",
+  "bin": {
+    "antigravity-viewer": "./bin/cli.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "static/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nachr-x/antigravity-viewer.git"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-cli",
+    "transcript",
+    "viewer",
+    "telemetry",
+    "ai-agent",
+    "replay"
+  ],
+  "license": "MIT"
+}
