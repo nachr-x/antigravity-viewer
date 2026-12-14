@@ -165,7 +165,7 @@ function renderBlocks(text) {
       pLines.push(lines[i]);
       i++;
     }
-    out.push(`<p>${renderInline(pLines.join('<br />'))}</p>`);
+    out.push(`<p>${pLines.map((ln) => renderInline(ln)).join('<br />')}</p>`);
   }
 
   return out.join('\n');
@@ -186,7 +186,13 @@ export function renderMarkdown(text) {
     const lang = escapeHtml(match[1] || '');
     const code = escapeHtml(match[2].replace(/\n$/, ''));
     parts.push(
-      `<div class="code-wrap"><button class="copy-code-btn" type="button">${escapeHtml(t('copy'))}</button><pre><code class="lang-${lang}">${code}</code></pre></div>`
+      `<div class="code-wrap">` +
+        `<div class="code-header">` +
+          `<span class="code-lang">${lang || 'text'}</span>` +
+          `<button class="copy-code-btn" type="button">${escapeHtml(t('copy'))}</button>` +
+        `</div>` +
+        `<pre><code class="lang-${lang}">${code}</code></pre>` +
+      `</div>`
     );
     lastIdx = match.index + match[0].length;
   }

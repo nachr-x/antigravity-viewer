@@ -1,5 +1,5 @@
 /**
- * View 1: Conversation & tool-call replay (Chapters -> Turns -> Items)
+ * View 1: Reader-First conversation replay with on-demand engineering trace.
  */
 import { t } from '../i18n.js';
 import {
@@ -20,28 +20,51 @@ export class ReplayView {
 
     this.chapterCache = new Map();
     this.currentChapterId = 0;
+    this.activeTurnIndex = null;
+    this.expandedChapters = new Set([0]);
     this.sidebarQuery = '';
-    this.quickFilter = 'all'; // all | chat | thinking | media | error
+    this.viewMode = 'reader'; // 'reader' | 'trace'
+    this.quickFilter = 'all'; // all | thinking | media | error
     this.toolFilter = '';
     this.modelFilter = '';
     this.showSystem = false;
     this.expandThinking = false;
     this.expandToolOutputs = false;
+    this.filterPopoverOpen = false;
+
+    this._onDocClick = (e) => {
+      if (this.filterPopoverOpen && !e.target.closest('.filter-popover-wrap')) {
+        this.filterPopoverOpen = false;
+        const pop = this.container.querySelector('#filter-popover');
+        if (pop) pop.classList.add('hidden');
+      }
+    };
+    document.addEventListener('click', this._onDocClick);
 
     this._renderShell();
     this._bindEvents();
   }
 
+  _activeFilterCount() {
+    let cnt = 0;
+    if (this.quickFilter !== 'all') cnt++;
+    if (this.toolFilter) cnt++;
+    if (this.modelFilter) cnt++;
+    if (this.showSystem) cnt++;
+    return cnt;
+  }
+
   _renderShell() {
     const tools = Object.keys(this.overview.counts?.tools || {});
     const models = Object.keys(this.overview.counts?.models || {});
+    const filterCount = this._activeFilterCount();
 
     this.container.innerHTML = `
       <aside class="replay-sidebar" id="replay-sidebar">
         <div class="sidebar-header">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <strong style="font-size:12.5px">${escapeHtml(t('chaptersTitle', { count: this.overview.chapters.length }))}</strong>
-            <span class="pill pill-muted">${formatNumber(this.overview.summary.total_turns)} Turns</span>
+          <div class="sidebar-header-top">
+            <span>${escapeHtml(t('sidebarChapters'))}</span>
+            <span class="pill pill-muted">${this.overview.chapters.length}</span>
           </div>
           <input id="chapter-filter-input" type="search" value="${escapeHtml(this.sidebarQuery)}" placeholder="${escapeHtml(t('chapterFilterPlaceholder'))}" />
         </div>
@@ -50,26 +73,50 @@ export class ReplayView {
 
       <div class="replay-main">
         <div class="replay-toolbar">
-          <button id="toggle-sidebar-btn" class="btn btn-sm" title="${escapeHtml(t('toggleSidebarTitle'))}">${escapeHtml(t('toggleSidebarBtn'))}</button>
-          <div class="filter-group" id="quick-filters">
-            <button class="filter-chip ${this.quickFilter === 'all' ? 'active' : ''}" data-filter="all">${escapeHtml(t('filterAll'))}</button>
-            <button class="filter-chip ${this.quickFilter === 'chat' ? 'active' : ''}" data-filter="chat">${escapeHtml(t('filterChat'))}</button>
-            <button class="filter-chip ${this.quickFilter === 'thinking' ? 'active' : ''}" data-filter="thinking">${escapeHtml(t('filterThinking'))}</button>
-            <button class="filter-chip ${this.quickFilter === 'media' ? 'active' : ''}" data-filter="media">${escapeHtml(t('filterMedia'))}</button>
-            <button class="filter-chip ${this.quickFilter === 'error' ? 'active' : ''}" data-filter="error">${escapeHtml(t('filterError'))}</button>
+          <div class="replay-toolbar-left">
+            <button id="toggle-sidebar-btn" class="btn btn-sm btn-ghost" title="${escapeHtml(t('toggleSidebarTitle'))}">${escapeHtml(t('toggleSidebarBtn'))}</button>
+            <div class="segmented" id="view-mode-switch">
+              <button class="seg-btn ${this.viewMode === 'reader' ? 'active' : ''}" data-mode="reader">${escapeHtml(t('modeReader'))}</button>
+              <button class="seg-btn ${this.viewMode === 'trace' ? 'active' : ''}" data-mode="trace">${escapeHtml(t('modeTrace'))}</button>
+            </div>
           </div>
-          <select id="tool-filter-select" class="toolbar-select">
-            <option value="">${escapeHtml(t('allTools'))}</option>
-            ${tools.map((tool) => `<option value="${escapeHtml(tool)}" ${this.toolFilter === tool ? 'selected' : ''}>${escapeHtml(tool)}</option>`).join('')}
-          </select>
-          <select id="model-filter-select" class="toolbar-select">
-            <option value="">${escapeHtml(t('allModels'))}</option>
-            ${models.map((m) => `<option value="${escapeHtml(m)}" ${this.modelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
-          </select>
-          <label class="toggle-label"><input type="checkbox" id="chk-system" ${this.showSystem ? 'checked' : ''} /> ${escapeHtml(t('showSystemMsgs'))}</label>
-          <label class="toggle-label"><input type="checkbox" id="chk-thinking" ${this.expandThinking ? 'checked' : ''} /> ${escapeHtml(t('expandThinking'))}</label>
-          <label class="toggle-label"><input type="checkbox" id="chk-tools" ${this.expandToolOutputs ? 'checked' : ''} /> ${escapeHtml(t('expandToolOutputs'))}</label>
+
+          <div class="filter-popover-wrap">
+            <button id="filter-popover-btn" class="btn btn-sm btn-ghost" type="button">
+              ${escapeHtml(t('filtersBtn'))} ▾
+              ${filterCount > 0 ? `<span class="pill pill-accent" style="margin-left:2px">${filterCount}</span>` : ''}
+            </button>
+            <div id="filter-popover" class="filter-popover ${this.filterPopoverOpen ? '' : 'hidden'}">
+              <div class="popover-section">
+                <div class="filter-group" id="quick-filters">
+                  <button class="filter-chip ${this.quickFilter === 'all' ? 'active' : ''}" data-filter="all">${escapeHtml(t('filterAll'))}</button>
+                  <button class="filter-chip ${this.quickFilter === 'thinking' ? 'active' : ''}" data-filter="thinking">${escapeHtml(t('filterThinking'))}</button>
+                  <button class="filter-chip ${this.quickFilter === 'media' ? 'active' : ''}" data-filter="media">${escapeHtml(t('filterMedia'))}</button>
+                  <button class="filter-chip ${this.quickFilter === 'error' ? 'active' : ''}" data-filter="error">${escapeHtml(t('filterError'))}</button>
+                </div>
+              </div>
+              <div class="popover-section popover-row">
+                <select id="tool-filter-select" class="toolbar-select">
+                  <option value="">${escapeHtml(t('allTools'))}</option>
+                  ${tools.map((tool) => `<option value="${escapeHtml(tool)}" ${this.toolFilter === tool ? 'selected' : ''}>${escapeHtml(tool)}</option>`).join('')}
+                </select>
+                <select id="model-filter-select" class="toolbar-select">
+                  <option value="">${escapeHtml(t('allModels'))}</option>
+                  ${models.map((m) => `<option value="${escapeHtml(m)}" ${this.modelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="popover-section popover-checks">
+                <label class="toggle-label"><input type="checkbox" id="chk-system" ${this.showSystem ? 'checked' : ''} /> ${escapeHtml(t('showSystemMsgs'))}</label>
+                <label class="toggle-label"><input type="checkbox" id="chk-thinking" ${this.expandThinking ? 'checked' : ''} /> ${escapeHtml(t('expandThinking'))}</label>
+                <label class="toggle-label"><input type="checkbox" id="chk-tools" ${this.expandToolOutputs ? 'checked' : ''} /> ${escapeHtml(t('expandToolOutputs'))}</label>
+              </div>
+              <div class="popover-footer">
+                <button id="reset-filters-btn" class="btn btn-sm btn-ghost" type="button">${escapeHtml(t('resetFilters'))}</button>
+              </div>
+            </div>
+          </div>
         </div>
+
         <div id="replay-scroll" class="replay-scroll">
           <div id="replay-content" class="replay-content"></div>
         </div>
@@ -80,7 +127,7 @@ export class ReplayView {
     this.chapterListEl = this.container.querySelector('#chapter-list');
     this.scrollEl = this.container.querySelector('#replay-scroll');
     this.contentEl = this.container.querySelector('#replay-content');
-    this._renderChapterList();
+    this._renderSidebarTree();
   }
 
   _bindEvents() {
@@ -88,9 +135,25 @@ export class ReplayView {
       this.sidebarEl.classList.toggle('collapsed');
     });
 
+    this.container.querySelector('#view-mode-switch').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mode]');
+      if (!btn) return;
+      this.viewMode = btn.dataset.mode;
+      this.container.querySelectorAll('#view-mode-switch .seg-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      this._renderCurrentChapter();
+    });
+
+    this.container.querySelector('#filter-popover-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.filterPopoverOpen = !this.filterPopoverOpen;
+      this.container.querySelector('#filter-popover').classList.toggle('hidden', !this.filterPopoverOpen);
+    });
+
     this.container.querySelector('#chapter-filter-input').addEventListener('input', (e) => {
       this.sidebarQuery = e.target.value.trim().toLowerCase();
-      this._renderChapterList();
+      this._renderSidebarTree();
     });
 
     this.container.querySelector('#quick-filters').addEventListener('click', (e) => {
@@ -100,21 +163,25 @@ export class ReplayView {
       this.container.querySelectorAll('.filter-chip').forEach((b) => {
         b.classList.toggle('active', b === btn);
       });
+      this._updateFilterBadge();
       this._renderCurrentChapter();
     });
 
     this.container.querySelector('#tool-filter-select').addEventListener('change', (e) => {
       this.toolFilter = e.target.value;
+      this._updateFilterBadge();
       this._renderCurrentChapter();
     });
 
     this.container.querySelector('#model-filter-select').addEventListener('change', (e) => {
       this.modelFilter = e.target.value;
+      this._updateFilterBadge();
       this._renderCurrentChapter();
     });
 
     this.container.querySelector('#chk-system').addEventListener('change', (e) => {
       this.showSystem = e.target.checked;
+      this._updateFilterBadge();
       this._renderCurrentChapter();
     });
 
@@ -128,10 +195,29 @@ export class ReplayView {
       this._renderCurrentChapter();
     });
 
+    this.container.querySelector('#reset-filters-btn').addEventListener('click', () => {
+      this.quickFilter = 'all';
+      this.toolFilter = '';
+      this.modelFilter = '';
+      this.showSystem = false;
+      this.expandThinking = false;
+      this.expandToolOutputs = false;
+      this.container.querySelectorAll('.filter-chip').forEach((b) => {
+        b.classList.toggle('active', b.dataset.filter === 'all');
+      });
+      this.container.querySelector('#tool-filter-select').value = '';
+      this.container.querySelector('#model-filter-select').value = '';
+      this.container.querySelector('#chk-system').checked = false;
+      this.container.querySelector('#chk-thinking').checked = false;
+      this.container.querySelector('#chk-tools').checked = false;
+      this._updateFilterBadge();
+      this._renderCurrentChapter();
+    });
+
     this.contentEl.addEventListener('click', (e) => {
       const copyBtn = e.target.closest('.copy-code-btn');
       if (copyBtn) {
-        const pre = copyBtn.parentElement.querySelector('pre');
+        const pre = copyBtn.closest('.code-wrap')?.querySelector('pre');
         if (pre && navigator.clipboard) {
           navigator.clipboard.writeText(pre.innerText).then(() => {
             copyBtn.textContent = t('copied');
@@ -143,8 +229,14 @@ export class ReplayView {
 
       const navChapBtn = e.target.closest('[data-goto-chapter]');
       if (navChapBtn) {
-        const cid = Number(navChapBtn.dataset.gotoChapter);
-        this.loadChapter(cid);
+        this.loadChapter(Number(navChapBtn.dataset.gotoChapter));
+        return;
+      }
+
+      const metaBtn = e.target.closest('[data-toggle-meta]');
+      if (metaBtn) {
+        const box = metaBtn.closest('.msg-card')?.querySelector('.user-extras-box');
+        if (box) box.classList.toggle('hidden');
         return;
       }
 
@@ -186,60 +278,117 @@ export class ReplayView {
     });
   }
 
-  _renderChapterList() {
+  _updateFilterBadge() {
+    const btn = this.container.querySelector('#filter-popover-btn');
+    if (!btn) return;
+    const cnt = this._activeFilterCount();
+    btn.innerHTML = `${escapeHtml(t('filtersBtn'))} ▾${cnt > 0 ? ` <span class="pill pill-accent">${cnt}</span>` : ''}`;
+  }
+
+  _renderSidebarTree() {
     const q = this.sidebarQuery;
     const html = this.overview.chapters
-      .filter((ch) => !q || ch.title.toLowerCase().includes(q) || ch.excerpt.toLowerCase().includes(q))
       .map((ch) => {
+        const chapMatch =
+          !q || ch.title.toLowerCase().includes(q) || ch.excerpt.toLowerCase().includes(q);
+        const allTurns = ch.turn_summaries || [];
+        const matchingTurns = q
+          ? allTurns.filter((turn) => turn.preview.toLowerCase().includes(q))
+          : allTurns;
+
+        if (q && !chapMatch && matchingTurns.length === 0) {
+          return '';
+        }
+
         const isActive = ch.id === this.currentChapterId;
-        const turnRows = isActive
-          ? `<div class="turn-sublist">
-              ${ch.turn_summaries
-                .map(
-                  (turn) => `
-                <button class="turn-nav-btn" data-jump-turn="${turn.turn_index}">
-                  <span class="step-tag">#${turn.start_step}</span>
-                  <span class="turn-nav-preview" title="${escapeHtml(turn.preview)}">${escapeHtml(turn.preview)}</span>
-                  ${turn.has_media ? `<span title="${escapeHtml(t('hasImageTitle'))}">🖼</span>` : ''}
-                  ${turn.has_error ? `<span style="color:var(--red)" title="${escapeHtml(t('hasErrorTitle'))}">●</span>` : ''}
-                </button>`
-                )
-                .join('')}
-            </div>`
-          : '';
+        const isExpanded = q
+          ? matchingTurns.length > 0 || (chapMatch && this.expandedChapters.has(ch.id))
+          : this.expandedChapters.has(ch.id);
+        const visibleTurns = q && matchingTurns.length > 0 ? matchingTurns : allTurns;
+
+        const turnsHtml =
+          isExpanded && visibleTurns.length > 0
+            ? `<div class="turn-dropdown">
+                ${visibleTurns
+                  .map((turn) => {
+                    const isTurnActive = isActive && turn.turn_index === this.activeTurnIndex;
+                    return `
+                      <button class="turn-row-btn ${isTurnActive ? 'active' : ''}" data-turn-chapter="${ch.id}" data-jump-turn="${turn.turn_index}">
+                        <span class="turn-row-preview" title="${escapeHtml(turn.preview)}">${escapeHtml(turn.preview)}</span>
+                        <span class="turn-row-meta">
+                          ${turn.has_media ? `<span class="dot-accent" title="${escapeHtml(t('hasImageTitle'))}">●</span>` : ''}
+                          ${turn.has_error ? `<span class="dot-err" title="${escapeHtml(t('hasErrorTitle'))}">●</span>` : ''}
+                          <span>${escapeHtml((turn.local_time || '').slice(11, 16))}</span>
+                        </span>
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : '';
 
         return `
-          <div class="chapter-item ${isActive ? 'active' : ''}">
-            <button class="chapter-btn" data-chapter-id="${ch.id}">
-              <div class="chapter-row-top">
-                <span>${ch.is_checkpoint ? `Ch ${ch.id} · Checkpoint` : `Ch 0 · Start`}</span>
-                <span>${escapeHtml(ch.date)}</span>
-              </div>
-              <div class="chapter-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</div>
-              <div class="chapter-meta-row">
-                <span>${ch.turn_count} turns</span>
-                <span>· ${ch.tool_count} tools</span>
-                <span>· ${formatCompact(ch.max_context_tokens)} ctx</span>
-                ${ch.error_count > 0 ? `<span class="pill pill-red">${ch.error_count} err</span>` : ''}
-              </div>
-            </button>
-            ${turnRows}
+          <div class="chapter-group ${isActive ? 'active' : ''}">
+            <div class="chapter-row-head ${isActive ? 'active' : ''}">
+              <button class="chapter-chevron-btn" type="button" data-toggle-chapter="${ch.id}" aria-expanded="${isExpanded}">
+                ${isExpanded ? '▾' : '▸'}
+              </button>
+              <button class="chapter-row-main" type="button" data-chapter-id="${ch.id}">
+                <div class="sidebar-row-title" title="${escapeHtml(ch.title)}">${escapeHtml(ch.title)}</div>
+                <div class="sidebar-row-sub">
+                  <span>${ch.is_checkpoint ? `Ch ${ch.id}` : 'Ch 0'} · ${escapeHtml(ch.date)} · ${ch.turn_count} turns</span>
+                  ${ch.error_count > 0 ? `<span class="dot-err" title="${ch.error_count} errors">●</span>` : ''}
+                </div>
+              </button>
+            </div>
+            ${turnsHtml}
           </div>
         `;
       })
       .join('');
 
-    this.chapterListEl.innerHTML = html || `<div style="padding:12px;color:var(--text-muted)">${escapeHtml(t('noMatchingChapters'))}</div>`;
+    this.chapterListEl.innerHTML =
+      html || `<div style="padding:10px;color:var(--text-muted);font-size:12px">${escapeHtml(t('noMatchingChapters'))}</div>`;
+
+    this.chapterListEl.querySelectorAll('[data-toggle-chapter]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = Number(btn.dataset.toggleChapter);
+        if (this.expandedChapters.has(cid)) {
+          this.expandedChapters.delete(cid);
+        } else {
+          this.expandedChapters.add(cid);
+        }
+        this._renderSidebarTree();
+      });
+    });
 
     this.chapterListEl.querySelectorAll('[data-chapter-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.loadChapter(Number(btn.dataset.chapterId));
+        const cid = Number(btn.dataset.chapterId);
+        if (cid === this.currentChapterId) {
+          if (this.expandedChapters.has(cid)) {
+            this.expandedChapters.delete(cid);
+          } else {
+            this.expandedChapters.add(cid);
+          }
+          this._renderSidebarTree();
+        } else {
+          this.loadChapter(cid);
+        }
       });
     });
 
     this.chapterListEl.querySelectorAll('[data-jump-turn]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const turnEl = this.contentEl.querySelector(`[data-turn-index="${btn.dataset.jumpTurn}"]`);
+      btn.addEventListener('click', async () => {
+        const turnCid = Number(btn.dataset.turnChapter);
+        const tidx = Number(btn.dataset.jumpTurn);
+        if (turnCid !== this.currentChapterId) {
+          await this.loadChapter(turnCid, false);
+        }
+        this.activeTurnIndex = tidx;
+        this._renderSidebarTree();
+        const turnEl = this.contentEl.querySelector(`[data-turn-index="${tidx}"]`);
         if (turnEl) {
           turnEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
@@ -250,7 +399,9 @@ export class ReplayView {
   async loadChapter(chapterId, resetScroll = true) {
     if (chapterId < 0 || chapterId >= this.overview.chapters.length) return;
     this.currentChapterId = chapterId;
-    this._renderChapterList();
+    this.activeTurnIndex = null;
+    this.expandedChapters = new Set([chapterId]);
+    this._renderSidebarTree();
     if (this.onChapterChange) this.onChapterChange(chapterId);
 
     if (!this.chapterCache.has(chapterId)) {
@@ -268,7 +419,7 @@ export class ReplayView {
     if (resetScroll) {
       this.scrollEl.scrollTop = 0;
     }
-    const activeEl = this.chapterListEl.querySelector('.chapter-item.active');
+    const activeEl = this.chapterListEl.querySelector('.chapter-row-head.active');
     if (activeEl) {
       activeEl.scrollIntoView({ block: 'nearest' });
     }
@@ -299,35 +450,26 @@ export class ReplayView {
     const meta = chap.meta;
     const cp = chap.checkpoint;
 
+    const chapterLabel = meta.is_checkpoint ? t('chapterNum', { id: meta.id }) : t('chapterInitial');
     const cpHtml = cp
       ? `
-        <details class="checkpoint-box">
-          <summary class="checkpoint-summary">
-            <span>📌 Compaction Checkpoint (Step #${cp.step_index} · ${escapeHtml(cp.local_time)})</span>
-            <span class="pill pill-purple">In ${formatCompact(cp.input_tokens)} · Cache ${formatCompact(cp.cache_read_tokens)}</span>
-          </summary>
-          <div style="margin-top:10px">${renderMarkdown(cp.content)}</div>
+        <details class="checkpoint-inline">
+          <summary>${escapeHtml(t('viewCheckpointSummary'))} · Step #${cp.step_index}</summary>
+          <div class="checkpoint-inline-body">${renderMarkdown(cp.content)}</div>
         </details>
       `
       : '';
 
-    const chapterLabel = meta.is_checkpoint ? t('chapterNum', { id: meta.id }) : t('chapterInitial');
-    const bannerHtml = `
-      <div class="chapter-banner">
-        <div class="chapter-banner-head">
-          <div>
-            <h2>${escapeHtml(chapterLabel)} · ${escapeHtml(meta.title)}</h2>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:12px;color:var(--text-muted)">
-              <span>Steps #${meta.start_step}–#${meta.end_step}</span>
-              <span>· ${escapeHtml(meta.start_time)} → ${escapeHtml(meta.end_time)}</span>
-              <span>· ${meta.turn_count} Turns</span>
-              <span>· ${meta.tool_count} Tool Calls</span>
-              <span>· Peak Ctx ${formatCompact(meta.max_context_tokens)}</span>
-            </div>
+    const barHtml = `
+      <div class="chapter-bar">
+        <div class="chapter-bar-top">
+          <div class="chapter-bar-info">
+            <span class="chapter-bar-label">${escapeHtml(chapterLabel)}</span>
+            <span class="chapter-bar-meta">${escapeHtml(meta.date)} · ${meta.turn_count} Turns · Steps #${meta.start_step}–#${meta.end_step}</span>
           </div>
           <div class="chapter-nav-btns">
-            <button class="btn btn-sm" data-goto-chapter="${meta.id - 1}" ${meta.id === 0 ? 'disabled' : ''}>${escapeHtml(t('prevChapter'))}</button>
-            <button class="btn btn-sm" data-goto-chapter="${meta.id + 1}" ${meta.id >= this.overview.chapters.length - 1 ? 'disabled' : ''}>${escapeHtml(t('nextChapter'))}</button>
+            <button class="btn btn-sm btn-ghost" data-goto-chapter="${meta.id - 1}" ${meta.id === 0 ? 'disabled' : ''}>${escapeHtml(t('prevChapter'))}</button>
+            <button class="btn btn-sm btn-ghost" data-goto-chapter="${meta.id + 1}" ${meta.id >= this.overview.chapters.length - 1 ? 'disabled' : ''}>${escapeHtml(t('nextChapter'))}</button>
           </div>
         </div>
         ${cpHtml}
@@ -338,46 +480,245 @@ export class ReplayView {
     const turnsHtml = filteredTurns.map((turn) => this._renderTurn(turn)).join('');
 
     this.contentEl.innerHTML =
-      bannerHtml +
+      barHtml +
       (turnsHtml || `<div class="panel" style="color:var(--text-muted)">${escapeHtml(t('noMatchingTurns'))}</div>`);
   }
 
   _renderTurn(turn) {
     const userHtml = turn.user ? this._renderUserCard(turn.user) : '';
-    const itemsHtml = turn.items
-      .filter((item) => {
-        if (item.kind === 'SYSTEM_MESSAGE' && !this.showSystem) return false;
-        if (this.modelFilter && item.kind === 'PLANNER_RESPONSE' && item.model !== this.modelFilter) {
-          return false;
+    const items = turn.items.filter((item) => {
+      if (item.kind === 'SYSTEM_MESSAGE' && !this.showSystem) return false;
+      if (this.modelFilter && item.kind === 'PLANNER_RESPONSE' && item.model !== this.modelFilter) {
+        return false;
+      }
+      return true;
+    });
+
+    if (this.viewMode === 'trace') {
+      const traceHtml = items.map((item) => this._renderTraceItem(item)).join('');
+      return `
+        <div class="turn-card" data-turn-index="${turn.turn_index}">
+          ${userHtml}
+          ${traceHtml}
+        </div>
+      `;
+    }
+
+    // Reader mode: group intermediate process items before each user-facing assistant reply
+    const segments = [];
+    let pendingProcess = [];
+
+    const flushProcess = () => {
+      if (pendingProcess.length > 0) {
+        segments.push(this._renderProcessStrip(pendingProcess));
+        pendingProcess = [];
+      }
+    };
+
+    for (const item of items) {
+      if (item.kind === 'ERROR_MESSAGE') {
+        flushProcess();
+        segments.push(this._renderErrorInline(item));
+      } else if (item.kind === 'SYSTEM_MESSAGE' || item.kind === 'GENERIC') {
+        pendingProcess.push({ kind: item.kind, item });
+      } else if (item.kind === 'PLANNER_RESPONSE') {
+        const filteredTools = (item.tool_executions || []).filter(
+          (te) => !this.toolFilter || te.name === this.toolFilter
+        );
+        const hasReply = Boolean((item.content || '').trim());
+
+        if (!hasReply) {
+          pendingProcess.push({ kind: 'PLANNER_STEP', item, tools: filteredTools });
+        } else {
+          if (item.thinking || filteredTools.length > 0) {
+            pendingProcess.push({ kind: 'PLANNER_ATTACHED', item, tools: filteredTools });
+          }
+          flushProcess();
+          segments.push(this._renderAssistantProse(item));
         }
-        return true;
-      })
-      .map((item) => this._renderItem(item))
-      .join('');
+      }
+    }
+    flushProcess();
 
     return `
       <div class="turn-card" data-turn-index="${turn.turn_index}">
         ${userHtml}
-        ${itemsHtml}
+        ${segments.join('')}
       </div>
     `;
   }
 
+  _toolPillClass(name) {
+    if (name === 'run_command') return 'pill-accent';
+    if (name === 'edit_file') return 'pill-amber';
+    if (name === 'write_file' || name === 'update_steps') return 'pill-green';
+    if (name === 'read_file') return 'pill-cyan';
+    if (name === 'search_web' || name === 'exit_plan_mode' || name === 'enter_plan_mode') {
+      return 'pill-purple';
+    }
+    return 'pill-muted';
+  }
+
+  _summarizeProcess(entries) {
+    let thoughtChars = 0;
+    let totalMs = 0;
+    const toolMap = new Map();
+    let minStep = Infinity;
+    let maxStep = -Infinity;
+    let hasErr = false;
+
+    const recordStep = (s) => {
+      if (typeof s === 'number') {
+        if (s < minStep) minStep = s;
+        if (s > maxStep) maxStep = s;
+      }
+    };
+
+    for (const ent of entries) {
+      if (ent.kind === 'GENERIC') {
+        recordStep(ent.item.step_index);
+        if (ent.item.duration_ms) totalMs += ent.item.duration_ms;
+        if (ent.item.error || ent.item.status === 'ERROR') hasErr = true;
+        toolMap.set('output', (toolMap.get('output') || 0) + 1);
+        continue;
+      }
+      if (ent.kind === 'SYSTEM_MESSAGE') {
+        recordStep(ent.item.step_index);
+        continue;
+      }
+      const item = ent.item;
+      recordStep(item.step_index);
+      if (item.thinking) thoughtChars += item.thinking.length;
+      if (item.error) hasErr = true;
+      for (const te of ent.tools || []) {
+        recordStep(te.result_step_index);
+        if (te.duration_ms) totalMs += te.duration_ms;
+        if (te.error || ['ERROR', 'CANCELED', 'INVALID', 'INTERRUPTED'].includes(te.status)) {
+          hasErr = true;
+        }
+        toolMap.set(te.name, (toolMap.get(te.name) || 0) + 1);
+      }
+    }
+
+    const badges = [];
+    if (thoughtChars > 0) {
+      badges.push(`<span class="pill pill-muted">💭 ${formatNumber(thoughtChars)}</span>`);
+    }
+    for (const [name, cnt] of toolMap.entries()) {
+      badges.push(`<span class="pill ${this._toolPillClass(name)}">${escapeHtml(name)} ×${cnt}</span>`);
+    }
+    if (!badges.length) {
+      badges.push(`<span class="pill pill-muted">${entries.length} sys</span>`);
+    }
+
+    const stepRange =
+      minStep <= maxStep ? (minStep === maxStep ? `#${minStep}` : `#${minStep}–#${maxStep}`) : '';
+
+    return {
+      badgesHtml: badges.join(''),
+      totalMs,
+      stepRange,
+      hasErr,
+    };
+  }
+
+  _renderProcessStrip(entries) {
+    const { badgesHtml, totalMs, stepRange, hasErr } = this._summarizeProcess(entries);
+    const openAttr = this.expandThinking || this.expandToolOutputs || hasErr ? 'open' : '';
+
+    const innerHtml = entries
+      .map((ent) => {
+        if (ent.kind === 'SYSTEM_MESSAGE') return this._renderSystemRow(ent.item);
+        if (ent.kind === 'GENERIC') return this._renderOrphanGeneric(ent.item);
+
+        const item = ent.item;
+        const stepAttr = ent.kind === 'PLANNER_STEP' ? `data-step="${item.step_index}"` : '';
+        const thinkHtml = item.thinking
+          ? `
+            <details class="accordion thinking-acc" ${this.expandThinking ? 'open' : ''}>
+              <summary><span>💭 Thinking (${formatNumber(item.thinking.length)} chars)</span></summary>
+              <div class="accordion-body thinking-text">${escapeHtml(item.thinking)}</div>
+            </details>
+          `
+          : '';
+        const toolsHtml = (ent.tools || []).map((te) => this._renderToolExecution(te)).join('');
+        const errHtml = item.error
+          ? `<div style="color:var(--red);font-family:var(--font-mono);font-size:12px;margin:4px 0">Error: ${escapeHtml(item.error)}</div>`
+          : '';
+
+        return `<div class="trace-step-node" ${stepAttr}>${thinkHtml}${errHtml}${toolsHtml}</div>`;
+      })
+      .join('');
+
+    return `
+      <details class="activity-card ${hasErr ? 'has-err' : ''}" ${openAttr}>
+        <summary class="activity-summary">
+          <div class="activity-summary-left">
+            <span class="process-chevron">▸</span>
+            ${badgesHtml}
+          </div>
+          <div class="activity-summary-right">
+            ${hasErr ? '<span class="pill pill-red">ERR</span>' : ''}
+            ${totalMs > 0 ? `<span class="pill pill-muted">${formatDuration(totalMs)}</span>` : ''}
+            ${stepRange ? `<span class="step-tag">${stepRange}</span>` : ''}
+          </div>
+        </summary>
+        <div class="activity-body">${innerHtml}</div>
+      </details>
+    `;
+  }
+
+  _renderTraceItem(item) {
+    if (item.kind === 'SYSTEM_MESSAGE') return this._renderSystemRow(item);
+    if (item.kind === 'ERROR_MESSAGE') return this._renderErrorInline(item);
+    if (item.kind === 'GENERIC') return this._renderOrphanGeneric(item);
+
+    const tools = (item.tool_executions || []).filter(
+      (te) => !this.toolFilter || te.name === this.toolFilter
+    );
+    const hasProcess = Boolean(item.thinking) || tools.length > 0 || Boolean(item.error);
+    const hasReply = Boolean((item.content || '').trim());
+
+    const thinkHtml = item.thinking
+      ? `
+        <details class="accordion thinking-acc" ${this.expandThinking ? 'open' : ''}>
+          <summary><span>💭 Thinking (${formatNumber(item.thinking.length)} chars)</span></summary>
+          <div class="accordion-body thinking-text">${escapeHtml(item.thinking)}</div>
+        </details>
+      `
+      : '';
+    const toolsHtml = tools.map((te) => this._renderToolExecution(te)).join('');
+    const errHtml = item.error
+      ? `<div style="color:var(--red);font-family:var(--font-mono);font-size:12px;margin:4px 0">Error: ${escapeHtml(item.error)}</div>`
+      : '';
+
+    if (!hasReply) {
+      return hasProcess
+        ? `<div class="activity-inline" data-step="${item.step_index}">${thinkHtml}${errHtml}<div class="tool-list">${toolsHtml}</div></div>`
+        : '';
+    }
+
+    const railHtml = hasProcess
+      ? `<div class="activity-inline">${thinkHtml}${errHtml}<div class="tool-list">${toolsHtml}</div></div>`
+      : '';
+    return `${railHtml}${this._renderAssistantProse(item)}`;
+  }
+
   _renderUserCard(user) {
     const extrasEntries = Object.entries(user.extras || {});
+    const extrasToggle = extrasEntries.length
+      ? `<button class="btn btn-sm btn-ghost meta-header-btn" type="button" data-toggle-meta="1">${escapeHtml(t('metaToggle'))}</button>`
+      : '';
     const extrasHtml = extrasEntries.length
       ? `
-        <details class="accordion">
-          <summary>${escapeHtml(t('extraMetadata', { keys: extrasEntries.map(([k]) => k).join(', ') }))}</summary>
-          <div class="accordion-body">
-            ${extrasEntries
-              .map(
-                ([k, v]) =>
-                  `<div style="margin-bottom:8px"><strong>${escapeHtml(k)}</strong><pre class="output-pre">${escapeHtml(v)}</pre></div>`
-              )
-              .join('')}
-          </div>
-        </details>
+        <div class="user-extras-box hidden">
+          ${extrasEntries
+            .map(
+              ([k, v]) =>
+                `<div style="margin-bottom:8px"><strong>${escapeHtml(k)}</strong><pre class="output-pre">${escapeHtml(v)}</pre></div>`
+            )
+            .join('')}
+        </div>
       `
       : '';
 
@@ -388,7 +729,6 @@ export class ReplayView {
               m.exists
                 ? `<button class="media-thumb-btn" type="button" data-media-step="${user.step_index}" data-media-idx="${m.idx}" data-media-url="${escapeHtml(m.url)}" data-media-caption="Step #${user.step_index} · ${escapeHtml(m.filename)}">
                     <img src="${escapeHtml(m.url)}" alt="${escapeHtml(m.filename)}" loading="lazy" />
-                    <span class="step-tag">${escapeHtml(m.filename.slice(0, 24))}</span>
                   </button>`
                 : `<span class="media-missing" title="${escapeHtml(t('missingLocalFileTitle'))}">🖼 ${escapeHtml(m.filename)} (${escapeHtml(t('missingLocalFile'))})</span>`
             )
@@ -404,6 +744,7 @@ export class ReplayView {
             <span class="step-tag">Step #${user.step_index}</span>
           </div>
           <div class="msg-header-right">
+            ${extrasToggle}
             <span class="step-tag">${escapeHtml(user.local_time)}</span>
           </div>
         </div>
@@ -416,93 +757,11 @@ export class ReplayView {
     `;
   }
 
-  _renderItem(item) {
-    if (item.kind === 'SYSTEM_MESSAGE') {
-      const catColor = {
-        reminder: 'pill-muted',
-        background_task: 'pill-cyan',
-        plan_review: 'pill-purple',
-        agent_message: 'pill-amber',
-        other: 'pill-muted',
-      }[item.category] || 'pill-muted';
-      return `
-        <div class="msg-system" data-step="${item.step_index}">
-          <details>
-            <summary style="cursor:pointer;display:flex;align-items:center;gap:8px">
-              <span class="pill ${catColor}">SYS · ${escapeHtml(item.category)}</span>
-              <span class="step-tag">#${item.step_index}</span>
-              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(item.summary)}</span>
-              <span class="step-tag">${escapeHtml(item.local_time)}</span>
-            </summary>
-            <pre class="output-pre">${escapeHtml(item.body)}</pre>
-          </details>
-        </div>
-      `;
-    }
-
-    if (item.kind === 'ERROR_MESSAGE') {
-      return `
-        <div class="msg-card msg-error" data-step="${item.step_index}">
-          <div class="msg-header">
-            <div class="msg-header-left">
-              <span class="pill pill-red">ERROR_MESSAGE</span>
-              <span class="step-tag">Step #${item.step_index}</span>
-            </div>
-            <span class="step-tag">${escapeHtml(item.local_time)}</span>
-          </div>
-          <div class="msg-body"><pre class="output-pre" style="margin:0">${escapeHtml(item.error)}</pre></div>
-        </div>
-      `;
-    }
-
-    if (item.kind === 'GENERIC') {
-      return `
-        <div class="msg-card" data-step="${item.step_index}">
-          <div class="msg-header">
-            <div class="msg-header-left">
-              <span class="pill pill-muted">GENERIC</span>
-              <span class="step-tag">Step #${item.step_index}</span>
-              <span class="pill ${item.status === 'ERROR' ? 'pill-red' : 'pill-muted'}">${escapeHtml(item.status)}</span>
-            </div>
-            <span class="step-tag">${escapeHtml(item.local_time)}</span>
-          </div>
-          <div class="msg-body"><pre class="output-pre" style="margin:0">${escapeHtml(item.error || item.output)}</pre></div>
-        </div>
-      `;
-    }
-
+  _renderAssistantProse(item) {
     const isHydrogen = (item.model || '').includes('hydrogen');
     const modelShort = (item.model || 'model').replace('gemini-4-', '');
     const cacheDenom = item.input_tokens + item.cache_read_tokens;
     const hitRate = cacheDenom > 0 ? Math.round((item.cache_read_tokens / cacheDenom) * 100) : 0;
-
-    const thinkingHtml =
-      item.thinking && this.quickFilter !== 'chat'
-        ? `
-        <details class="accordion thinking-acc" ${this.expandThinking ? 'open' : ''}>
-          <summary>
-            <span>💭 Thinking (${formatNumber(item.thinking.length)} chars)</span>
-          </summary>
-          <div class="accordion-body thinking-text">${escapeHtml(item.thinking)}</div>
-        </details>
-      `
-        : '';
-
-    const contentHtml = item.content ? renderMarkdown(item.content) : '';
-    const errHtml = item.error
-      ? `<div style="margin-top:8px;color:var(--red);font-family:var(--font-mono);font-size:12px">Error: ${escapeHtml(item.error)}</div>`
-      : '';
-
-    const tools =
-      this.quickFilter === 'chat'
-        ? []
-        : (item.tool_executions || []).filter(
-            (te) => !this.toolFilter || te.name === this.toolFilter
-          );
-
-    const toolsHtml = tools.length
-      ? `<div class="tool-list">${tools.map((te) => this._renderToolExecution(te)).join('')}</div>`
-      : '';
 
     return `
       <div class="msg-card msg-model ${isHydrogen ? 'is-hydrogen' : ''}" data-step="${item.step_index}">
@@ -513,17 +772,57 @@ export class ReplayView {
             ${item.status !== 'DONE' ? `<span class="pill pill-red">${escapeHtml(item.status)}</span>` : ''}
           </div>
           <div class="msg-header-right">
-            <span class="pill pill-muted" title="Input / Cache Read / Output">
+            <span class="pill pill-muted" title="Input ${formatNumber(item.input_tokens)} · Cache ${formatNumber(item.cache_read_tokens)} · Output ${formatNumber(item.output_tokens)}">
               in ${formatCompact(item.input_tokens)} · cache ${formatCompact(item.cache_read_tokens)} (${hitRate}%) · out ${formatCompact(item.output_tokens)}
             </span>
             <span class="step-tag">${escapeHtml(item.local_time)}</span>
           </div>
         </div>
         <div class="msg-body">
-          ${thinkingHtml}
-          ${contentHtml}
-          ${errHtml}
-          ${toolsHtml}
+          ${renderMarkdown(item.content)}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderSystemRow(item) {
+    return `
+      <div class="msg-system" data-step="${item.step_index}">
+        <details>
+          <summary style="cursor:pointer;display:flex;align-items:center;gap:8px">
+            <span class="pill pill-muted">${escapeHtml(item.category)}</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(item.summary)}</span>
+            <span class="step-tag">#${item.step_index}</span>
+          </summary>
+          <pre class="output-pre">${escapeHtml(item.body)}</pre>
+        </details>
+      </div>
+    `;
+  }
+
+  _renderErrorInline(item) {
+    return `
+      <div class="msg-error-inline" data-step="${item.step_index}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:12px">
+          <span class="pill pill-red">ERROR</span>
+          <span class="step-tag">#${item.step_index} · ${escapeHtml(item.local_time)}</span>
+        </div>
+        <pre class="output-pre" style="margin:0">${escapeHtml(item.error)}</pre>
+      </div>
+    `;
+  }
+
+  _renderOrphanGeneric(item) {
+    return `
+      <div class="tool-card" data-step="${item.step_index}">
+        <div class="tool-card-head">
+          <div class="tool-card-title">
+            <span class="pill pill-muted">output</span>
+          </div>
+          <span class="step-tag">#${item.step_index} · ${escapeHtml(item.status)}</span>
+        </div>
+        <div class="tool-card-body">
+          <pre class="output-pre" style="margin:0">${escapeHtml(item.error || item.output)}</pre>
         </div>
       </div>
     `;
@@ -533,9 +832,10 @@ export class ReplayView {
     const name = te.name;
     const args = te.args || {};
     const hasErr = Boolean(te.error) || ['ERROR', 'CANCELED', 'INVALID', 'INTERRUPTED'].includes(te.status);
-    const resultStepAttr = te.result_step_index !== null && te.result_step_index !== undefined
-      ? `data-step="${te.result_step_index}"`
-      : '';
+    const resultStepAttr =
+      te.result_step_index !== null && te.result_step_index !== undefined
+        ? `data-step="${te.result_step_index}"`
+        : '';
 
     if (name === 'exit_plan_mode' || name === 'enter_plan_mode') {
       const text = name === 'exit_plan_mode' ? args.plan || '' : args.reason || '';
@@ -544,8 +844,8 @@ export class ReplayView {
         <div class="plan-handoff" ${resultStepAttr}>
           <details ${this.expandToolOutputs ? 'open' : ''}>
             <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:12.5px;color:var(--purple)">
-              <span>${label}</span>
-              <span class="step-tag">${te.result_step_index !== null ? `Result #${te.result_step_index}` : te.status}</span>
+              <span>${escapeHtml(label)}</span>
+              <span class="step-tag">${te.result_step_index !== null ? `#${te.result_step_index}` : escapeHtml(te.status)}</span>
             </summary>
             <div style="margin-top:8px">${renderMarkdown(text)}</div>
           </details>
@@ -598,7 +898,10 @@ export class ReplayView {
       subtitle = args.Path || '';
       const content = args.Content || '';
       const lines = content.split('\n');
-      const preview = lines.length > 40 ? lines.slice(0, 40).join('\n') + `\n${t('moreLines', { count: lines.length - 40 })}` : content;
+      const preview =
+        lines.length > 40
+          ? lines.slice(0, 40).join('\n') + `\n${t('moreLines', { count: lines.length - 40 })}`
+          : content;
       bodyHtml = `<pre class="output-pre">${escapeHtml(preview)}</pre>${this._renderCollapsibleOutput(te.output, te.error)}`;
     } else if (name === 'search_web') {
       subtitle = args.query || '';
@@ -608,9 +911,8 @@ export class ReplayView {
       bodyHtml = `<pre class="output-pre">${escapeHtml(JSON.stringify(args, null, 2))}</pre>${this._renderCollapsibleOutput(te.output, te.error)}`;
     }
 
-    const durBadge = te.duration_ms !== null && te.duration_ms !== undefined
-      ? `<span class="pill pill-muted">${formatDuration(te.duration_ms)}</span>`
-      : '';
+    const durStr =
+      te.duration_ms !== null && te.duration_ms !== undefined ? formatDuration(te.duration_ms) : '';
     const statusBadge = hasErr
       ? `<span class="pill pill-red">${escapeHtml(te.status)}</span>`
       : te.is_background
@@ -621,12 +923,12 @@ export class ReplayView {
       <div class="tool-card ${hasErr ? 'tool-err' : ''}" ${resultStepAttr}>
         <div class="tool-card-head">
           <div class="tool-card-title">
-            <span class="pill pill-accent">${escapeHtml(name)}</span>
+            <span class="pill ${this._toolPillClass(name)}">${escapeHtml(name)}</span>
             <span class="tool-path" title="${escapeHtml(subtitle)}">${escapeHtml(subtitle)}</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
             ${statusBadge}
-            ${durBadge}
+            ${durStr ? `<span class="pill pill-muted">${durStr}</span>` : ''}
             ${te.result_step_index !== null ? `<span class="step-tag">#${te.result_step_index}</span>` : ''}
           </div>
         </div>
@@ -665,23 +967,18 @@ export class ReplayView {
     const loc = await res.json();
 
     let needsRerender = false;
-    if (this.quickFilter !== 'all') {
+    if (this.quickFilter !== 'all' || this.toolFilter || this.modelFilter || !this.showSystem) {
       this.quickFilter = 'all';
+      this.toolFilter = '';
+      this.modelFilter = '';
+      this.showSystem = true;
       this.container.querySelectorAll('.filter-chip').forEach((b) => {
         b.classList.toggle('active', b.dataset.filter === 'all');
       });
-      needsRerender = true;
-    }
-    if (this.toolFilter || this.modelFilter) {
-      this.toolFilter = '';
-      this.modelFilter = '';
       this.container.querySelector('#tool-filter-select').value = '';
       this.container.querySelector('#model-filter-select').value = '';
-      needsRerender = true;
-    }
-    if (!this.showSystem) {
-      this.showSystem = true;
       this.container.querySelector('#chk-system').checked = true;
+      this._updateFilterBadge();
       needsRerender = true;
     }
 
@@ -691,10 +988,20 @@ export class ReplayView {
       this._renderCurrentChapter();
     }
 
+    this.expandedChapters.add(loc.chapter_id);
+    this.activeTurnIndex = loc.turn_index;
+    this._renderSidebarTree();
+    const activeTurnBtn = this.chapterListEl?.querySelector('.turn-row-btn.active');
+    if (activeTurnBtn) activeTurnBtn.scrollIntoView({ block: 'nearest' });
+
     const target = this.contentEl.querySelector(`[data-step="${stepIndex}"]`);
     if (target) {
-      const parentDetails = target.closest('details');
-      if (parentDetails) parentDetails.open = true;
+      let ancestor = target.parentElement;
+      while (ancestor && ancestor !== this.contentEl) {
+        if (ancestor.tagName === 'DETAILS') ancestor.open = true;
+        if (ancestor.classList.contains('hidden')) ancestor.classList.remove('hidden');
+        ancestor = ancestor.parentElement;
+      }
       const ownDetails = target.querySelector('details');
       if (ownDetails) ownDetails.open = true;
       const toolBody = target.querySelector('.tool-card-body.hidden');

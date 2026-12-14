@@ -264,8 +264,22 @@ function renderSessionOptions(sessionsPayload) {
   }
 }
 
+function setStatusToast(msg, isError = false) {
+  const el = document.getElementById('status-toast');
+  if (!el) return;
+  if (!msg) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    el.classList.remove('pill-red');
+    return;
+  }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  el.classList.toggle('pill-red', isError);
+}
+
 function renderEmptyState(brainDir) {
-  document.getElementById('file-badge').textContent = 'No transcript';
+  setStatusToast('');
   const html = `
     <div class="empty-state">
       <h2>${escapeHtml(t('emptyTitle'))}</h2>
@@ -293,8 +307,11 @@ async function applyOverview(overview) {
   }
 
   const sizeMb = (overview.file.size_bytes / (1024 * 1024)).toFixed(1);
-  document.getElementById('file-badge').textContent =
-    `${overview.file.name} · ${sizeMb} MB · ${formatNumber(overview.summary.total_steps)} steps`;
+  const selectEl = document.getElementById('session-select');
+  if (selectEl) {
+    selectEl.title = `${overview.file.name} · ${sizeMb} MB · ${formatNumber(overview.summary.total_steps)} steps`;
+  }
+  setStatusToast('');
 
   state.views.replay = new ReplayView(document.getElementById('view-replay'), {
     overview,
@@ -329,7 +346,7 @@ function setupSessionSwitcher() {
     const sid = select.value;
     if (!sid) return;
     select.disabled = true;
-    document.getElementById('file-badge').textContent = t('switchingSession');
+    setStatusToast(t('switchingSession'));
     state.searchUi.clear();
     try {
       const res = await fetch('/api/sessions/select', {
@@ -345,7 +362,7 @@ function setupSessionSwitcher() {
       await applyOverview(data.overview);
     } catch (err) {
       console.error(err);
-      document.getElementById('file-badge').textContent = t('switchFailed', { msg: err.message });
+      setStatusToast(t('switchFailed', { msg: err.message }), true);
     } finally {
       select.disabled = false;
     }
